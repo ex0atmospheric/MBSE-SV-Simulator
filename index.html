@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MBSE Space Vehicle - EOIR Payload Operations</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #0a0e1a; color: #c8d6e5; font-family: 'Courier New', monospace; overflow: hidden; }
+canvas { display: block; position: absolute; top: 0; left: 0; z-index: 0; }
+#ui { position: relative; z-index: 1; width: 100vw; height: 100vh; pointer-events: none; }
+#ui > * { pointer-events: auto; }
+
+.panel {
+  position: absolute; background: rgba(8,14,30,0.92); border: 1px solid #1a3a5c;
+  border-radius: 6px; padding: 10px; font-size: 11px; box-shadow: 0 0 20px rgba(0,100,255,0.08);
+}
+.panel h3 { color: #4fc3f7; font-size: 12px; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #1a3a5c; padding-bottom: 4px; }
+.panel .row { display: flex; justify-content: space-between; margin: 3px 0; }
+.panel .label { color: #7f8c9b; }
+.panel .value { color: #e0e0e0; font-weight: bold; }
+.panel .value.good { color: #4caf50; }
+.panel .value.warn { color: #ff9800; }
+.panel .value.crit { color: #f44336; }
+.panel .value.info { color: #4fc3f7; }
+
+.bar-bg { width: 80px; height: 8px; background: #1a2a3a; border-radius: 4px; display: inline-block; vertical-align: middle; }
+.bar-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
+
+#title-bar {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  background: rgba(8,14,30,0.95); border: 1px solid #1a3a5c; border-radius: 8px;
+  padding: 8px 30px; text-align: center; z-index: 10;
+}
+#title-bar h1 { color: #4fc3f7; font-size: 14px; letter-spacing: 3px; }
+#title-bar .sub { color: #7f8c9b; font-size: 10px; margin-top: 2px; }
+
+#mode-panel { top: 60px; left: 10px; width: 220px; }
+#gnc-panel { top: 60px; right: 10px; width: 240px; }
+#power-panel { bottom: 10px; left: 10px; width: 240px; }
+#thermal-panel { bottom: 10px; left: 260px; width: 220px; }
+#payload-panel { bottom: 10px; right: 10px; width: 260px; }
+#comms-panel { top: 60px; left: 240px; width: 260px; max-height: calc(100vh - 130px); overflow-y: auto; }
+#propulsion-panel { top: 200px; left: 10px; width: 220px; }
+
+#controls {
+  position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+  background: rgba(8,14,30,0.95); border: 1px solid #1a3a5c; border-radius: 8px;
+  padding: 8px 16px; display: flex; gap: 8px; align-items: center;
+}
+#controls button {
+  background: #1a2a4a; color: #4fc3f7; border: 1px solid #2a4a6a; border-radius: 4px;
+  padding: 5px 12px; font-family: inherit; font-size: 11px; cursor: pointer;
+  transition: all 0.2s;
+}
+#controls button:hover { background: #2a4a7a; }
+#controls button.active { background: #0d47a1; border-color: #4fc3f7; }
+#controls .speed { color: #7f8c9b; font-size: 10px; }
+
+#log-panel {
+  position: absolute; top: 60px; left: 50%; transform: translateX(-50%); width: 320px;
+  max-height: 120px; overflow-y: auto; background: rgba(8,14,30,0.95); border: 1px solid #1a3a5c;
+  border-radius: 6px; padding: 8px; font-size: 10px;
+}
+#log-panel .log-entry { margin: 2px 0; }
+#log-panel .log-time { color: #4fc3f7; }
+#log-panel .log-sys { color: #ff9800; }
+#log-panel .log-msg { color: #c8d6e5; }
+
+.status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.dot-green { background: #4caf50; box-shadow: 0 0 4px #4caf50; }
+.dot-yellow { background: #ff9800; box-shadow: 0 0 4px #ff9800; }
+.dot-red { background: #f44336; box-shadow: 0 0 4px #f44336; }
+.dot-blue { background: #2196f3; box-shadow: 0 0 4px #2196f3; }
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div id="ui">
+  <div id="title-bar">
+    <h1>MBSE SPACE VEHICLE SIMULATION</h1>
+    <div class="sub">EOIR PAYLOAD OPERATIONS | <span id="mission-clock">00:00:00</span> MET</div>
+  </div>
+
+  <div id="log-panel">
+    <h3>System Event Log</h3>
+    <div id="log-entries"></div>
+  </div>
+
+  <div id="mode-panel" class="panel">
+    <h3>Vehicle Mode Manager</h3>
+    <div class="row"><span class="label">Vehicle Mode:</span><span class="value info" id="v-mode">SAFE</span></div>
+    <div class="row"><span class="label">Op State:</span><span class="value" id="v-opstate">STARTUP</span></div>
+    <div class="row"><span class="label">Autonomy:</span><span class="value" id="v-autonomy">LEVEL 2</span></div>
+    <div class="row"><span class="label">Fault Count:</span><span class="value" id="v-faults">0</span></div>
+    <hr style="border-color:#1a3a5c;margin:6px 0">
+    <div class="row"><span class="label">Flight Computer:</span><span id="fc-status"></span></div>
+    <div class="row"><span class="label">Payload Computer:</span><span id="pc-status"></span></div>
+    <div class="row"><span class="label">FC CPU Load:</span><span class="value" id="fc-cpu">--</span></div>
+    <div class="row"><span class="label">PC CPU Load:</span><span class="value" id="pc-cpu">--</span></div>
+    <div class="row"><span class="label">FC Memory:</span><span class="value" id="fc-mem">--</span></div>
+    <div class="row"><span class="label">1553 Bus:</span><span class="value good" id="bus-1553">NOMINAL</span></div>
+    <div class="row"><span class="label">SpaceWire:</span><span class="value good" id="spacewire">NOMINAL</span></div>
+  </div>
+
+  <div id="comms-panel" class="panel">
+    <h3>Communications Subsystem</h3>
+    <div class="row"><span class="label">Comm Mode:</span><span class="value info" id="comm-mode">NOMINAL</span></div>
+    <div class="row"><span class="label">Ground Contact:</span><span class="value info" id="gnd-contact">IN VIEW</span></div>
+    <div class="row"><span class="label">Next AOS:</span><span class="value" id="next-aos">--</span></div>
+    <div class="row"><span class="label">Pass Duration:</span><span class="value" id="pass-dur">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div style="color:#4fc3f7;font-size:10px;margin:4px 0;letter-spacing:0.5px">S-BAND TT&C</div>
+    <div class="row"><span class="label">S-Band XCVR:</span><span id="sband-status"></span></div>
+    <div class="row"><span class="label">S Uplink:</span><span class="value" id="s-ul">LOCKED</span></div>
+    <div class="row"><span class="label">S UL Freq:</span><span class="value" id="s-ul-freq">2.025 GHz</span></div>
+    <div class="row"><span class="label">S Downlink:</span><span class="value" id="s-dl">ACTIVE</span></div>
+    <div class="row"><span class="label">S DL Freq:</span><span class="value" id="s-dl-freq">2.200 GHz</span></div>
+    <div class="row"><span class="label">S UL Rate:</span><span class="value" id="s-ul-rate">2 kbps</span></div>
+    <div class="row"><span class="label">S DL Rate:</span><span class="value" id="s-dl-rate">64 kbps</span></div>
+    <div class="row"><span class="label">S Cmd Count:</span><span class="value" id="s-cmd-cnt">0</span></div>
+    <div class="row"><span class="label">S RSSI:</span><span class="value" id="s-rssi">--</span></div>
+    <div class="row"><span class="label">S Eb/No:</span><span class="value" id="s-ebno">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div style="color:#4fc3f7;font-size:10px;margin:4px 0;letter-spacing:0.5px">X-BAND PAYLOAD DATA</div>
+    <div class="row"><span class="label">X-Band XMTR:</span><span id="xband-status"></span></div>
+    <div class="row"><span class="label">X DL Freq:</span><span class="value" id="x-dl-freq">8.200 GHz</span></div>
+    <div class="row"><span class="label">X DL Rate:</span><span class="value" id="x-dl-rate">274 Mbps</span></div>
+    <div class="row"><span class="label">X RF Power:</span><span class="value" id="x-rf-pwr">--</span></div>
+    <div class="row"><span class="label">X EIRP:</span><span class="value" id="x-eirp">--</span></div>
+    <div class="row"><span class="label">X Eb/No:</span><span class="value" id="x-ebno">--</span></div>
+    <div class="row"><span class="label">X Link Margin:</span><span class="value" id="x-margin">--</span></div>
+    <div class="row"><span class="label">X Modulation:</span><span class="value" id="x-mod">OQPSK</span></div>
+    <div class="row"><span class="label">X FEC:</span><span class="value" id="x-fec">LDPC 7/8</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div style="color:#4fc3f7;font-size:10px;margin:4px 0;letter-spacing:0.5px">Ka-BAND HIGH RATE</div>
+    <div class="row"><span class="label">Ka-Band XMTR:</span><span id="kaband-status"></span></div>
+    <div class="row"><span class="label">Ka DL Freq:</span><span class="value" id="ka-dl-freq">26.5 GHz</span></div>
+    <div class="row"><span class="label">Ka DL Rate:</span><span class="value" id="ka-dl-rate">800 Mbps</span></div>
+    <div class="row"><span class="label">Ka RF Power:</span><span class="value" id="ka-rf-pwr">--</span></div>
+    <div class="row"><span class="label">Ka Link Margin:</span><span class="value" id="ka-margin">--</span></div>
+    <div class="row"><span class="label">Ka Rain Fade:</span><span class="value" id="ka-rain">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div style="color:#4fc3f7;font-size:10px;margin:4px 0;letter-spacing:0.5px">ANTENNAS</div>
+    <div class="row"><span class="label">S Omni Ant 1:</span><span id="s-ant1-status"></span></div>
+    <div class="row"><span class="label">S Omni Ant 2:</span><span id="s-ant2-status"></span></div>
+    <div class="row"><span class="label">X HGA:</span><span id="x-hga-status"></span></div>
+    <div class="row"><span class="label">HGA Pointing:</span><span class="value" id="hga-point">--</span></div>
+    <div class="row"><span class="label">HGA Az/El:</span><span class="value" id="hga-azel">--</span></div>
+    <div class="row"><span class="label">Ka Steerable:</span><span id="ka-ant-status"></span></div>
+    <div class="row"><span class="label">Ka Ant Az/El:</span><span class="value" id="ka-azel">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div style="color:#4fc3f7;font-size:10px;margin:4px 0;letter-spacing:0.5px">DATA HANDLING</div>
+    <div class="row"><span class="label">SSR Used:</span>
+      <span><div class="bar-bg"><div class="bar-fill" id="ssr-bar" style="width:5%;background:#4caf50"></div></div></span>
+    </div>
+    <div class="row"><span class="label">SSR Stored:</span><span class="value" id="data-stored">0.0 GB</span></div>
+    <div class="row"><span class="label">SSR Capacity:</span><span class="value" id="ssr-cap">128 GB</span></div>
+    <div class="row"><span class="label">Record Rate:</span><span class="value" id="rec-rate">--</span></div>
+    <div class="row"><span class="label">Playback Rate:</span><span class="value" id="pb-rate">--</span></div>
+    <div class="row"><span class="label">CCSDS Frames:</span><span class="value" id="ccsds-frames">0</span></div>
+    <div class="row"><span class="label">Frame Errors:</span><span class="value" id="frame-errs">0</span></div>
+    <div class="row"><span class="label">Encryption:</span><span class="value good" id="crypto-status">AES-256 ON</span></div>
+    <div class="row"><span class="label">DL Active:</span><span class="value" id="dl-status">IDLE</span></div>
+    <div class="row"><span class="label">DL Band:</span><span class="value" id="dl-band">--</span></div>
+    <div class="row"><span class="label">DL Progress:</span>
+      <span><div class="bar-bg"><div class="bar-fill" id="dl-prog-bar" style="width:0%;background:#4fc3f7"></div></div></span>
+    </div>
+    <div class="row"><span class="label">Comm Power:</span><span class="value" id="comm-pwr">--</span></div>
+  </div>
+
+  <div id="propulsion-panel" class="panel">
+    <h3>Propulsion</h3>
+    <div class="row"><span class="label">Engine Status:</span><span id="eng-status"></span></div>
+    <div class="row"><span class="label">Delta-V Rem:</span><span class="value" id="deltav">312.4 m/s</span></div>
+    <div class="row"><span class="label">Prop Mass:</span><span class="value" id="prop-mass">84.2 kg</span></div>
+    <div class="row"><span class="label">Tank Press:</span><span class="value" id="tank-press">285 psi</span></div>
+    <div class="row"><span class="label">Fuel Temp:</span><span class="value" id="fuel-temp">18.2 C</span></div>
+    <div class="row"><span class="label">Prop Level:</span>
+      <span><div class="bar-bg"><div class="bar-fill" id="prop-bar" style="width:84%;background:#4caf50"></div></div></span>
+    </div>
+    <hr style="border-color:#1a3a5c;margin:6px 0">
+    <div class="row"><span class="label">RCS Thrusters:</span><span class="value good" id="rcs-status">READY</span></div>
+    <div class="row"><span class="label">RCS Fuel:</span><span class="value" id="rcs-fuel">96%</span></div>
+  </div>
+
+  <div id="gnc-panel" class="panel">
+    <h3>GN&C Subsystem</h3>
+    <div class="row"><span class="label">GNC Mode:</span><span class="value info" id="gnc-mode">INERTIAL HOLD</span></div>
+    <div class="row"><span class="label">Att. Knowledge:</span><span class="value" id="att-know">--</span></div>
+    <div class="row"><span class="label">Att. Control:</span><span class="value" id="att-ctrl">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">Star Tracker 1:</span><span id="st1-status"></span></div>
+    <div class="row"><span class="label">Star Tracker 2:</span><span id="st2-status"></span></div>
+    <div class="row"><span class="label">Stars Tracked:</span><span class="value" id="stars-n">--</span></div>
+    <div class="row"><span class="label">IMU:</span><span id="imu-status"></span></div>
+    <div class="row"><span class="label">Gyro Drift:</span><span class="value" id="gyro-drift">--</span></div>
+    <div class="row"><span class="label">Sun Sensor:</span><span id="ss-status"></span></div>
+    <div class="row"><span class="label">Earth Sensor:</span><span id="es-status"></span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">React. Wheels:</span><span class="value good" id="rw-status">4/4 NOM</span></div>
+    <div class="row"><span class="label">RW Momentum:</span><span class="value" id="rw-mom">--</span></div>
+    <div class="row"><span class="label">Mag Torquers:</span><span class="value good" id="mt-status">ENABLED</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">Roll:</span><span class="value" id="att-roll">0.000 deg</span></div>
+    <div class="row"><span class="label">Pitch:</span><span class="value" id="att-pitch">0.000 deg</span></div>
+    <div class="row"><span class="label">Yaw:</span><span class="value" id="att-yaw">0.000 deg</span></div>
+    <div class="row"><span class="label">Body Rate:</span><span class="value" id="body-rate">0.000 deg/s</span></div>
+    <div class="row"><span class="label">Orbit Alt:</span><span class="value" id="orbit-alt">--</span></div>
+  </div>
+
+  <div id="power-panel" class="panel">
+    <h3>Electrical Power System</h3>
+    <div class="row"><span class="label">Power Mode:</span><span class="value info" id="pwr-mode">NOMINAL</span></div>
+    <div class="row"><span class="label">Solar Array:</span><span class="value" id="sa-power">--</span></div>
+    <div class="row"><span class="label">SA Temp:</span><span class="value" id="sa-temp">--</span></div>
+    <div class="row"><span class="label">SA Degradation:</span><span class="value" id="sa-deg">2.1%</span></div>
+    <div class="row"><span class="label">Sun Angle:</span><span class="value" id="sun-angle">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">Battery 1 SOC:</span>
+      <span><div class="bar-bg"><div class="bar-fill" id="bat1-bar" style="width:95%;background:#4caf50"></div></div></span>
+    </div>
+    <div class="row"><span class="label">Battery 2 SOC:</span>
+      <span><div class="bar-bg"><div class="bar-fill" id="bat2-bar" style="width:93%;background:#4caf50"></div></div></span>
+    </div>
+    <div class="row"><span class="label">Bat1 Voltage:</span><span class="value" id="bat1-v">28.2 V</span></div>
+    <div class="row"><span class="label">Bat2 Voltage:</span><span class="value" id="bat2-v">28.1 V</span></div>
+    <div class="row"><span class="label">Bus Voltage:</span><span class="value good" id="bus-v">28.0 V</span></div>
+    <div class="row"><span class="label">Total Load:</span><span class="value" id="total-load">--</span></div>
+    <div class="row"><span class="label">Power Margin:</span><span class="value" id="pwr-margin">--</span></div>
+    <div class="row"><span class="label">Eclipse:</span><span class="value" id="eclipse-status">NO</span></div>
+  </div>
+
+  <div id="thermal-panel" class="panel">
+    <h3>Thermal Control System</h3>
+    <div class="row"><span class="label">TCS Mode:</span><span class="value info" id="tcs-mode">ACTIVE</span></div>
+    <div class="row"><span class="label">Radiator:</span><span class="value good" id="rad-status">DEPLOYED</span></div>
+    <div class="row"><span class="label">Heat Pipes:</span><span class="value good" id="hp-status">NOMINAL</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">FC Temp:</span><span class="value" id="t-fc">22.1 C</span></div>
+    <div class="row"><span class="label">PC Temp:</span><span class="value" id="t-pc">24.3 C</span></div>
+    <div class="row"><span class="label">EOIR FPA:</span><span class="value" id="t-fpa">--</span></div>
+    <div class="row"><span class="label">Cryo Cooler:</span><span class="value" id="cryo-status">--</span></div>
+    <div class="row"><span class="label">Battery Temp:</span><span class="value" id="t-bat">19.4 C</span></div>
+    <div class="row"><span class="label">Prop Temp:</span><span class="value" id="t-prop">18.2 C</span></div>
+    <div class="row"><span class="label">Radiator Temp:</span><span class="value" id="t-rad">-42.5 C</span></div>
+    <div class="row"><span class="label">Struct Avg:</span><span class="value" id="t-struct">15.8 C</span></div>
+    <div class="row"><span class="label">Heater Power:</span><span class="value" id="htr-pwr">12 W</span></div>
+  </div>
+
+  <div id="payload-panel" class="panel">
+    <h3>EOIR Payload</h3>
+    <div class="row"><span class="label">Payload State:</span><span class="value" id="pl-state">OFF</span></div>
+    <div class="row"><span class="label">Imaging Mode:</span><span class="value" id="pl-imgmode">--</span></div>
+    <div class="row"><span class="label">Spectral Band:</span><span class="value" id="pl-band">--</span></div>
+    <div class="row"><span class="label">Aperture:</span><span class="value" id="pl-aperture">450mm</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">FPA Detector:</span><span class="value" id="pl-fpa">--</span></div>
+    <div class="row"><span class="label">FPA Temp:</span><span class="value" id="pl-fpatemp">--</span></div>
+    <div class="row"><span class="label">Cooler Status:</span><span class="value" id="pl-cooler">--</span></div>
+    <div class="row"><span class="label">Integration Time:</span><span class="value" id="pl-inttime">--</span></div>
+    <div class="row"><span class="label">Frame Rate:</span><span class="value" id="pl-fps">--</span></div>
+    <hr style="border-color:#1a3a5c;margin:4px 0">
+    <div class="row"><span class="label">Gimbal Az:</span><span class="value" id="pl-gaz">--</span></div>
+    <div class="row"><span class="label">Gimbal El:</span><span class="value" id="pl-gel">--</span></div>
+    <div class="row"><span class="label">LOS Stability:</span><span class="value" id="pl-los">--</span></div>
+    <div class="row"><span class="label">Target Track:</span><span class="value" id="pl-track">--</span></div>
+    <div class="row"><span class="label">Images Taken:</span><span class="value" id="pl-images">0</span></div>
+    <div class="row"><span class="label">Data Volume:</span><span class="value" id="pl-data">0.0 GB</span></div>
+    <div class="row"><span class="label">SNR:</span><span class="value" id="pl-snr">--</span></div>
+  </div>
+
+  <div id="controls">
+    <span class="speed">SIM:</span>
+    <button id="btn-pause">PAUSE</button>
+    <button id="btn-1x" class="active">1x</button>
+    <button id="btn-10x">10x</button>
+    <button id="btn-50x">50x</button>
+    <span class="speed" style="margin-left:12px">OPS:</span>
+    <button id="btn-slew">SLEW TO TARGET</button>
+    <button id="btn-collect">BEGIN COLLECT</button>
+    <button id="btn-downlink">X-BAND DL</button>
+    <button id="btn-ka-downlink">Ka-BAND DL</button>
+    <button id="btn-eclipse">TOGGLE ECLIPSE</button>
+    <button id="btn-reset">RESET SIM</button>
+  </div>
+</div>
+
+<script>
+// ===================== STARFIELD CANVAS =====================
+const canvas = document.getElementById('bg');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize); resize();
+
+const stars = Array.from({length: 400}, () => ({
+  x: Math.random() * 2000 - 500, y: Math.random() * 2000 - 500,
+  z: Math.random() * 1000, brightness: Math.random()
+}));
+
+function drawStars() {
+  ctx.fillStyle = '#0a0e1a'; ctx.fillRect(0, 0, W, H);
+  stars.forEach(s => {
+    const sx = (s.x / (s.z * 0.001)) + W/2;
+    const sy = (s.y / (s.z * 0.001)) + H/2;
+    if (sx < 0 || sx > W || sy < 0 || sy > H) return;
+    const b = Math.min(1, s.brightness + 0.2 * Math.sin(Date.now() * 0.001 + s.z));
+    const r = Math.max(0.5, 2 - s.z * 0.002);
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(200,220,255,${b * 0.8})`; ctx.fill();
+  });
+}
+
+// Draw the spacecraft in center
+function drawSpacecraft(t) {
+  const cx = W / 2, cy = H / 2;
+  ctx.save(); ctx.translate(cx, cy);
+
+  // Solar arrays
+  const saAngle = sim.eclipse ? 0.1 : 0.05 * Math.sin(t * 0.0005);
+  ctx.save(); ctx.rotate(saAngle);
+  // Left array
+  ctx.fillStyle = sim.eclipse ? '#1a2040' : '#1a3a7a';
+  ctx.strokeStyle = '#3a6aba'; ctx.lineWidth = 1;
+  ctx.fillRect(-130, -12, 80, 24); ctx.strokeRect(-130, -12, 80, 24);
+  for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(-130 + i*20, -12); ctx.lineTo(-130+i*20, 12); ctx.stroke(); }
+  if (!sim.eclipse) { ctx.fillStyle = 'rgba(100,180,255,0.15)'; ctx.fillRect(-130, -12, 80, 24); }
+  // Right array
+  ctx.fillStyle = sim.eclipse ? '#1a2040' : '#1a3a7a';
+  ctx.fillRect(50, -12, 80, 24); ctx.strokeRect(50, -12, 80, 24);
+  for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(50 + i*20, -12); ctx.lineTo(50+i*20, 12); ctx.stroke(); }
+  if (!sim.eclipse) { ctx.fillStyle = 'rgba(100,180,255,0.15)'; ctx.fillRect(50, -12, 80, 24); }
+  ctx.restore();
+
+  // Bus body
+  ctx.fillStyle = '#1a2a3a'; ctx.strokeStyle = '#2a5a8a'; ctx.lineWidth = 1.5;
+  ctx.fillRect(-45, -30, 90, 60); ctx.strokeRect(-45, -30, 90, 60);
+
+  // Radiator panel
+  ctx.fillStyle = '#2a2a3a'; ctx.fillRect(-40, -28, 35, 20); ctx.strokeStyle='#4a4a6a'; ctx.strokeRect(-40, -28, 35, 20);
+  ctx.fillStyle = '#3a3a5a'; ctx.font = '7px monospace'; ctx.fillText('RAD', -32, -15);
+
+  // EOIR payload
+  const eoirGlow = sim.payloadState >= 3 ? 0.5 + 0.3 * Math.sin(t * 0.005) : 0;
+  ctx.fillStyle = '#0d1a2a'; ctx.strokeStyle = '#4fc3f7';
+  ctx.beginPath(); ctx.arc(0, 38, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (eoirGlow > 0) {
+    ctx.beginPath(); ctx.arc(0, 38, 20, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(79,195,247,${eoirGlow})`; ctx.lineWidth = 2; ctx.stroke();
+    // FOV cone
+    ctx.beginPath(); ctx.moveTo(-8, 54); ctx.lineTo(8, 54); ctx.lineTo(30, 120); ctx.lineTo(-30, 120);
+    ctx.closePath(); ctx.fillStyle = `rgba(79,195,247,${eoirGlow * 0.12})`; ctx.fill();
+  }
+  ctx.fillStyle = '#4fc3f7'; ctx.font = '6px monospace'; ctx.textAlign = 'center'; ctx.fillText('EOIR', 0, 40);
+
+  // Star tracker
+  ctx.fillStyle = '#2a3a4a'; ctx.fillRect(20, -28, 18, 14); ctx.strokeStyle='#5a8aba'; ctx.strokeRect(20, -28, 18, 14);
+  ctx.fillStyle = '#8ab4f8'; ctx.font = '5px monospace'; ctx.fillText('ST', 29, -19);
+
+  // Thruster indicators
+  ctx.fillStyle = '#3a2a1a';
+  [[-45,20],[-45,-20],[45,20],[45,-20]].forEach(([x,y]) => {
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#6a4a2a'; ctx.stroke();
+  });
+
+  // S-band omni antennas (small dipoles)
+  ctx.strokeStyle = '#5a7a5a'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-38, -30); ctx.lineTo(-38, -38); ctx.stroke();
+  ctx.beginPath(); ctx.arc(-38, -39, 2, 0, Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(38, -30); ctx.lineTo(38, -38); ctx.stroke();
+  ctx.beginPath(); ctx.arc(38, -39, 2, 0, Math.PI*2); ctx.stroke();
+  ctx.fillStyle = '#5a7a5a'; ctx.font = '4px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('S1', -38, -43); ctx.fillText('S2', 38, -43);
+
+  // X-band HGA (high gain antenna dish)
+  ctx.strokeStyle = sim.xBandOn ? '#4fc3f7' : '#5a7a9a'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(0, -44); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, -48, 10, 4, 0, 0, Math.PI*2); ctx.stroke();
+  if (sim.xBandOn) { ctx.fillStyle = 'rgba(79,195,247,0.15)'; ctx.fill(); }
+  ctx.fillStyle = sim.xBandOn ? '#4fc3f7' : '#5a7a9a'; ctx.font = '5px monospace';
+  ctx.fillText('HGA', 0, -54);
+
+  // Ka-band steerable antenna (smaller dish, offset)
+  ctx.strokeStyle = sim.kaBandOn ? '#ab47bc' : '#5a5a7a'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(18, -30); ctx.lineTo(22, -40); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(22, -43, 6, 2.5, 0, 0, Math.PI*2); ctx.stroke();
+  if (sim.kaBandOn) { ctx.fillStyle = 'rgba(171,71,188,0.2)'; ctx.fill(); }
+  ctx.fillStyle = sim.kaBandOn ? '#ab47bc' : '#5a5a7a'; ctx.font = '4px monospace';
+  ctx.fillText('Ka', 22, -48);
+
+  // RF downlink beam visualization
+  if (sim.downlinking && sim.groundContact) {
+    const beamColor = sim.dlBand === 2 ? [171,71,188] : [79,195,247];
+    const beamPulse = 0.4 + 0.3 * Math.sin(t * 0.008);
+    const bx = sim.dlBand === 2 ? 22 : 0;
+    const by = sim.dlBand === 2 ? -43 : -48;
+    // Beam cone toward earth
+    const earthDx = (W - 120) - cx - bx;
+    const earthDy = (H - 140) - cy - by;
+    const beamLen = Math.sqrt(earthDx*earthDx + earthDy*earthDy);
+    const angle = Math.atan2(earthDy, earthDx);
+    ctx.save();
+    ctx.translate(bx, by); ctx.rotate(angle);
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(0, 2);
+    ctx.lineTo(beamLen * 0.7, 18); ctx.lineTo(beamLen * 0.7, -18); ctx.closePath();
+    ctx.fillStyle = `rgba(${beamColor[0]},${beamColor[1]},${beamColor[2]},${beamPulse * 0.06})`;
+    ctx.fill();
+    // Data packets along beam
+    for (let i = 0; i < 5; i++) {
+      const pp = ((t * 0.004 + i * 0.2) % 1);
+      const px = pp * beamLen * 0.7;
+      ctx.beginPath(); ctx.arc(px, 0, 1.5, 0, Math.PI*2);
+      ctx.fillStyle = `rgba(${beamColor[0]},${beamColor[1]},${beamColor[2]},${(1-pp)*0.8})`;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // Earth in corner if not eclipsed too
+  ctx.save();
+  const ex = W - 120, ey = H - 140;
+  const earthGrad = ctx.createRadialGradient(ex-5, ey-5, 10, ex, ey, 45);
+  earthGrad.addColorStop(0, '#4a8adf'); earthGrad.addColorStop(0.5, '#2a6abf'); earthGrad.addColorStop(1, '#0a2a4f');
+  ctx.beginPath(); ctx.arc(ex, ey, 45, 0, Math.PI*2); ctx.fillStyle = earthGrad; ctx.fill();
+  ctx.strokeStyle = 'rgba(100,180,255,0.3)'; ctx.lineWidth = 2; ctx.stroke();
+  // Atmosphere glow
+  ctx.beginPath(); ctx.arc(ex, ey, 48, 0, Math.PI*2);
+  ctx.strokeStyle = 'rgba(100,180,255,0.15)'; ctx.lineWidth = 4; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '8px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('EARTH', ex, ey + 58);
+  ctx.restore();
+
+  // Sun indicator
+  if (!sim.eclipse) {
+    ctx.save();
+    const sunx = 80, suny = 80;
+    const sunGrad = ctx.createRadialGradient(sunx, suny, 5, sunx, suny, 30);
+    sunGrad.addColorStop(0, 'rgba(255,255,200,0.9)'); sunGrad.addColorStop(0.5, 'rgba(255,200,50,0.3)'); sunGrad.addColorStop(1, 'rgba(255,200,50,0)');
+    ctx.beginPath(); ctx.arc(sunx, suny, 30, 0, Math.PI*2); ctx.fillStyle = sunGrad; ctx.fill();
+    ctx.beginPath(); ctx.arc(sunx, suny, 8, 0, Math.PI*2); ctx.fillStyle = '#fff8c4'; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,200,0.6)'; ctx.font = '8px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('SUN', sunx, suny + 40);
+    ctx.restore();
+  }
+
+  // Data flow lines when collecting
+  if (sim.payloadState >= 3) {
+    ctx.save();
+    const pulse = (t * 0.003) % 1;
+    for (let i = 0; i < 3; i++) {
+      const p = (pulse + i * 0.33) % 1;
+      const px = cx + 0 + p * (W - 260 - cx);
+      const py = cy + 38 + p * (H - 80 - cy - 38);
+      ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI*2);
+      ctx.fillStyle = `rgba(79,195,247,${1-p})`; ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+// ===================== SIMULATION STATE =====================
+const sim = {
+  time: 0, speed: 1, paused: false,
+  // Vehicle modes: 0=SAFE, 1=STANDBY, 2=NOMINAL, 3=PAYLOAD_OPS, 4=MANEUVER
+  vehicleMode: 0, faults: 0,
+  // GNC
+  gncMode: 0, // 0=rate damp, 1=inertial hold, 2=earth point, 3=target track
+  roll: 0, pitch: 0, yaw: 0, bodyRate: 0.5,
+  slewProgress: 0, slewTarget: false,
+  starsTracked: 0, gyroDrift: 0.001,
+  rwMomentum: 5.2, orbitAlt: 705,
+  // Power
+  eclipse: false, eclipseTimer: 0,
+  solarPower: 2800, bat1Soc: 95, bat2Soc: 93,
+  busVoltage: 28.0, totalLoad: 850,
+  sunAngle: 12,
+  // Thermal
+  tFC: 22.1, tPC: 24.3, tFPA: 290, tBat: 19.4, tRad: -42.5, tStruct: 15.8,
+  cryoOn: false, heaterPower: 12,
+  // Propulsion
+  deltaV: 312.4, propMass: 84.2, tankPress: 285, rcsFuel: 96,
+  // Payload: 0=OFF, 1=INIT, 2=STANDBY, 3=IMAGING, 4=CALIBRATE
+  payloadState: 0, imgMode: 0,
+  gimbalAz: 0, gimbalEl: 0, losStability: 0,
+  imagesTaken: 0, dataVolume: 0, snr: 0,
+  fpaTemp: 290, coolerOn: false, intTime: 0, frameRate: 0,
+  // Comms
+  dataStored: 0, ssrPercent: 0, downlinking: false, dlBand: 0, // 0=none, 1=X, 2=Ka
+  groundContact: true, contactTimer: 0, nextAos: 0, passDuration: 0,
+  sBandOn: true, xBandOn: false, kaBandOn: false,
+  sRssi: -85, sEbNo: 12.5, sCmdCount: 0,
+  xRfPower: 20, xEirp: 48.5, xEbNo: 10.2, xMargin: 3.1,
+  kaRfPower: 10, kaMargin: 2.4, kaRainFade: 0,
+  hgaAz: 0, hgaEl: 0, hgaTracking: false,
+  kaAntAz: 0, kaAntEl: 0,
+  ccsdsFrames: 0, frameErrors: 0, dlProgress: 0, dlStartData: 0,
+  commPower: 25, recRate: 0, pbRate: 0,
+  // Logs
+  logs: [],
+};
+
+function addLog(sys, msg) {
+  const met = formatMET(sim.time);
+  sim.logs.unshift({time: met, sys, msg});
+  if (sim.logs.length > 50) sim.logs.pop();
+  const el = document.getElementById('log-entries');
+  el.innerHTML = sim.logs.slice(0, 12).map(l =>
+    `<div class="log-entry"><span class="log-time">[${l.time}]</span> <span class="log-sys">${l.sys}</span> <span class="log-msg">${l.msg}</span></div>`
+  ).join('');
+}
+
+function formatMET(t) {
+  const s = Math.floor(t); const h = Math.floor(s/3600); const m = Math.floor((s%3600)/60); const sec = s%60;
+  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+}
+
+function dotHTML(color) { return `<span class="status-dot dot-${color}"></span><span class="value ${color==='green'?'good':color==='yellow'?'warn':'crit'}">${color==='green'?'NOMINAL':color==='yellow'?'DEGRADED':'FAULT'}</span>`; }
+
+// ===================== SIMULATION UPDATE =====================
+let lastUpdate = 0;
+function updateSim(dt) {
+  sim.time += dt;
+
+  // Startup sequence
+  if (sim.time < 5 && sim.vehicleMode === 0) {
+    if (sim.time > 1 && sim.vehicleMode === 0) { sim.vehicleMode = 1; addLog('VMM', 'Vehicle mode -> STANDBY'); }
+  }
+  if (sim.time > 5 && sim.vehicleMode === 1) { sim.vehicleMode = 2; sim.gncMode = 1; addLog('VMM', 'Vehicle mode -> NOMINAL'); addLog('GNC', 'Mode -> INERTIAL HOLD'); }
+  if (sim.time > 8 && sim.starsTracked === 0) { sim.starsTracked = 14; addLog('GNC', 'Star tracker acquired 14 stars'); }
+
+  // GNC: reduce body rate over time, attitude settling
+  if (sim.gncMode >= 1) {
+    sim.bodyRate = Math.max(0.001, sim.bodyRate * (1 - 0.02 * dt));
+    sim.roll += (Math.random() - 0.5) * 0.001 * dt;
+    sim.pitch += (Math.random() - 0.5) * 0.001 * dt;
+    sim.yaw += (Math.random() - 0.5) * 0.001 * dt;
+    sim.gyroDrift = 0.0008 + Math.random() * 0.0004;
+    sim.starsTracked = 12 + Math.floor(Math.random() * 6);
+  }
+
+  // Slew logic
+  if (sim.slewTarget && sim.slewProgress < 1) {
+    sim.slewProgress += 0.008 * dt;
+    sim.bodyRate = 0.5 * (1 - sim.slewProgress) + 0.001;
+    sim.roll = 2.5 * Math.sin(sim.slewProgress * Math.PI);
+    sim.pitch = -15 * sim.slewProgress;
+    sim.gimbalAz = 12.4 * sim.slewProgress;
+    sim.gimbalEl = -8.7 * sim.slewProgress;
+    if (sim.slewProgress >= 1) {
+      sim.slewProgress = 1; sim.gncMode = 3; sim.bodyRate = 0.002;
+      sim.roll = 0.001; sim.pitch = -15;
+      addLog('GNC', 'Target track acquired, slew complete');
+      addLog('GNC', 'LOS stabilized on target');
+      sim.losStability = 0.8;
+      sim.vehicleMode = 3;
+      addLog('VMM', 'Vehicle mode -> PAYLOAD_OPS');
+    }
+  }
+
+  // RW momentum management
+  sim.rwMomentum = 5 + 3 * Math.sin(sim.time * 0.01) + (sim.payloadState >= 3 ? 8 : 0);
+
+  // ---- POWER ----
+  if (sim.eclipse) {
+    sim.solarPower = 0; sim.sunAngle = 180;
+    sim.bat1Soc = Math.max(20, sim.bat1Soc - 0.015 * dt);
+    sim.bat2Soc = Math.max(20, sim.bat2Soc - 0.014 * dt);
+    sim.busVoltage = 26.5 + sim.bat1Soc * 0.02;
+  } else {
+    sim.solarPower = 2800 - 50 * Math.sin(sim.time * 0.005);
+    sim.sunAngle = 8 + 10 * Math.sin(sim.time * 0.002);
+    if (sim.bat1Soc < 100) sim.bat1Soc = Math.min(100, sim.bat1Soc + 0.01 * dt);
+    if (sim.bat2Soc < 100) sim.bat2Soc = Math.min(100, sim.bat2Soc + 0.009 * dt);
+    sim.busVoltage = 28.0 + 0.3 * Math.sin(sim.time * 0.01);
+  }
+  sim.totalLoad = 850 + (sim.payloadState >= 2 ? 400 : 0) + (sim.payloadState >= 3 ? 600 : 0) + (sim.cryoOn ? 150 : 0) + sim.commPower;
+
+  // ---- THERMAL ----
+  const ambientShift = sim.eclipse ? -0.005 : 0.003;
+  sim.tFC = 22 + 3 * Math.sin(sim.time * 0.003) + (sim.payloadState >= 3 ? 4 : 0);
+  sim.tPC = 24 + 2 * Math.sin(sim.time * 0.004) + (sim.payloadState >= 2 ? 6 : 0);
+  sim.tBat = 19 + 2 * Math.sin(sim.time * 0.002) + (sim.eclipse ? -3 : 0);
+  sim.tRad = -42 + 8 * Math.sin(sim.time * 0.001) + (sim.eclipse ? -15 : 0);
+  sim.tStruct = 16 + 3 * Math.sin(sim.time * 0.0015) + (sim.eclipse ? -5 : 0);
+  sim.heaterPower = sim.eclipse ? 45 : 12;
+
+  // Cryo cooler for FPA
+  if (sim.cryoOn) {
+    sim.fpaTemp = Math.max(77, sim.fpaTemp - 0.5 * dt);
+    sim.tFPA = sim.fpaTemp;
+  } else {
+    sim.fpaTemp = Math.min(290, sim.fpaTemp + 0.2 * dt);
+    sim.tFPA = sim.fpaTemp;
+  }
+
+  // ---- PAYLOAD ----
+  if (sim.payloadState === 1) {
+    // Initializing
+    if (!sim._plInitStart) sim._plInitStart = sim.time;
+    if (sim.time - sim._plInitStart > 8) {
+      sim.payloadState = 2; sim.cryoOn = true;
+      addLog('PLD', 'Payload STANDBY, cryo cooler ON');
+      addLog('TCS', 'Cryo cooler activated, cooling FPA');
+    }
+  }
+  if (sim.payloadState === 2 && sim.fpaTemp <= 80) {
+    addLog('PLD', 'FPA at operating temp (77K)');
+    addLog('PLD', 'Ready for imaging');
+  }
+  if (sim.payloadState === 3) {
+    sim.losStability = 0.8 + 0.15 * Math.sin(sim.time * 0.01);
+    sim.intTime = 2.5;
+    sim.frameRate = 30;
+    sim.snr = 42 + 5 * Math.sin(sim.time * 0.007);
+    sim.imgMode = 1;
+
+    // Accumulate data
+    sim.imagesTaken += Math.round(0.5 * dt);
+    sim.dataVolume += 0.002 * dt;
+    sim.dataStored += 0.002 * dt;
+    sim.ssrPercent = Math.min(100, (sim.dataStored / 128) * 100);
+  }
+
+  // ---- COMMS ----
+  // Ground contact cycling (realistic pass pattern ~12min contact, ~80min gap at LEO)
+  const contactCycle = sim.time % 600; // 10min cycle for sim
+  const wasContact = sim.groundContact;
+  sim.groundContact = contactCycle < 420; // 7min contact, 3min gap
+  if (sim.groundContact && !wasContact) {
+    addLog('COM', 'AOS - ground station acquired');
+    addLog('COM', 'S-band uplink locked, ranging active');
+    sim.sCmdCount += Math.floor(Math.random() * 3) + 1;
+  }
+  if (!sim.groundContact && wasContact) {
+    addLog('COM', 'LOS - ground station lost');
+    if (sim.downlinking) { sim.downlinking = false; sim.dlBand = 0; addLog('COM', 'Downlink interrupted by LOS'); }
+  }
+  sim.nextAos = sim.groundContact ? 0 : (600 - contactCycle);
+  sim.passDuration = sim.groundContact ? (420 - contactCycle) : 0;
+
+  // S-band TT&C always active when ground contact
+  if (sim.groundContact) {
+    sim.sRssi = -82 + 6 * Math.sin(sim.time * 0.004) + (Math.random() - 0.5) * 2;
+    sim.sEbNo = 12.5 + 3 * Math.sin(sim.time * 0.003) + (Math.random() - 0.5);
+  } else {
+    sim.sRssi = -120;
+    sim.sEbNo = 0;
+  }
+
+  // HGA and Ka antenna tracking toward ground station
+  if (sim.groundContact) {
+    const trackAngle = 15 * Math.sin(sim.time * 0.002);
+    sim.hgaAz = -25 + trackAngle + (Math.random()-0.5)*0.1;
+    sim.hgaEl = 40 + 20*Math.sin(sim.time*0.0015) + (Math.random()-0.5)*0.1;
+    sim.hgaTracking = true;
+    sim.kaAntAz = sim.hgaAz + 0.02*(Math.random()-0.5);
+    sim.kaAntEl = sim.hgaEl + 0.02*(Math.random()-0.5);
+  } else {
+    sim.hgaTracking = false;
+  }
+
+  // X-band link budget varies with elevation
+  if (sim.xBandOn && sim.groundContact) {
+    const elFactor = Math.sin(Math.max(0.1, sim.hgaEl * Math.PI/180));
+    sim.xEirp = 48.5 + 0.5*(Math.random()-0.5);
+    sim.xEbNo = 8 + 4 * elFactor + (Math.random()-0.5);
+    sim.xMargin = sim.xEbNo - 6.5; // threshold
+  }
+
+  // Ka-band with rain fade modeling
+  if (sim.kaBandOn && sim.groundContact) {
+    sim.kaRainFade = 1.5 * Math.max(0, Math.sin(sim.time * 0.0008)) + (Math.random()-0.5)*0.3;
+    sim.kaMargin = 4.2 - sim.kaRainFade + (Math.random()-0.5)*0.5;
+  }
+
+  // Record rate from payload
+  sim.recRate = sim.payloadState >= 3 ? 560 : 0; // Mbps
+
+  // Downlink logic
+  if (sim.downlinking && sim.dataStored > 0 && sim.groundContact) {
+    const dlRate = sim.dlBand === 2 ? 0.012 : 0.005; // Ka faster than X
+    sim.dataStored = Math.max(0, sim.dataStored - dlRate * dt);
+    sim.ssrPercent = Math.max(0, (sim.dataStored / 128) * 100);
+    sim.pbRate = sim.dlBand === 2 ? 800 : 274;
+    sim.ccsdsFrames += Math.round(dt * (sim.dlBand === 2 ? 120 : 42));
+    sim.frameErrors += (Math.random() < 0.002) ? 1 : 0;
+    // Progress bar
+    if (sim.dlStartData > 0) sim.dlProgress = Math.max(0, (1 - sim.dataStored / sim.dlStartData)) * 100;
+    if (sim.dataStored <= 0.01) {
+      sim.downlinking = false; sim.dlBand = 0; sim.dlProgress = 100; sim.pbRate = 0;
+      addLog('COM', 'Downlink complete - SSR empty');
+    }
+  } else {
+    sim.pbRate = 0;
+  }
+
+  // Comm power budget
+  sim.commPower = 25 + (sim.xBandOn ? 85 : 0) + (sim.kaBandOn ? 65 : 0) + (sim.downlinking ? 30 : 0);
+
+  // Orbit alt variation
+  sim.orbitAlt = 705 + 2 * Math.sin(sim.time * 0.001);
+
+  // Propulsion slow consumption
+  sim.propMass = Math.max(0, 84.2 - sim.time * 0.0001);
+  sim.deltaV = sim.propMass * 3.71;
+  sim.tankPress = 285 - sim.time * 0.001;
+}
+
+// ===================== UI UPDATE =====================
+function updateUI() {
+  document.getElementById('mission-clock').textContent = formatMET(sim.time);
+
+  const modes = ['SAFE','STANDBY','NOMINAL','PAYLOAD_OPS','MANEUVER'];
+  const gncModes = ['RATE DAMP','INERTIAL HOLD','EARTH POINT','TARGET TRACK'];
+  const plStates = ['OFF','INITIALIZING','STANDBY','IMAGING','CALIBRATE'];
+
+  document.getElementById('v-mode').textContent = modes[sim.vehicleMode];
+  document.getElementById('v-opstate').textContent = sim.vehicleMode >= 2 ? 'OPERATIONAL' : 'STARTUP';
+  document.getElementById('v-faults').textContent = sim.faults;
+  document.getElementById('fc-status').innerHTML = dotHTML('green');
+  document.getElementById('pc-status').innerHTML = dotHTML(sim.payloadState >= 1 ? 'green' : 'yellow');
+  document.getElementById('fc-cpu').textContent = (25 + 10*Math.sin(sim.time*0.01) + (sim.vehicleMode>=3?15:0)).toFixed(0) + '%';
+  document.getElementById('pc-cpu').textContent = sim.payloadState >= 3 ? (65 + 10*Math.sin(sim.time*0.008)).toFixed(0) + '%' : sim.payloadState >= 1 ? '18%' : 'IDLE';
+  document.getElementById('fc-mem').textContent = (42 + 3*Math.sin(sim.time*0.005)).toFixed(0) + '%';
+
+  // GNC
+  document.getElementById('gnc-mode').textContent = gncModes[sim.gncMode];
+  document.getElementById('att-know').textContent = sim.starsTracked > 0 ? '< 3 arcsec' : 'ACQUIRING';
+  document.getElementById('att-know').className = 'value ' + (sim.starsTracked > 0 ? 'good' : 'warn');
+  document.getElementById('att-ctrl').textContent = sim.bodyRate < 0.01 ? '< 10 arcsec' : '> 100 arcsec';
+  document.getElementById('att-ctrl').className = 'value ' + (sim.bodyRate < 0.01 ? 'good' : 'warn');
+  document.getElementById('st1-status').innerHTML = dotHTML('green');
+  document.getElementById('st2-status').innerHTML = dotHTML('green');
+  document.getElementById('stars-n').textContent = sim.starsTracked;
+  document.getElementById('imu-status').innerHTML = dotHTML('green');
+  document.getElementById('gyro-drift').textContent = sim.gyroDrift.toFixed(4) + ' deg/hr';
+  document.getElementById('ss-status').innerHTML = dotHTML(sim.eclipse ? 'yellow' : 'green');
+  document.getElementById('es-status').innerHTML = dotHTML('green');
+  document.getElementById('rw-mom').textContent = sim.rwMomentum.toFixed(1) + ' Nms';
+  document.getElementById('att-roll').textContent = sim.roll.toFixed(3) + ' deg';
+  document.getElementById('att-pitch').textContent = sim.pitch.toFixed(3) + ' deg';
+  document.getElementById('att-yaw').textContent = sim.yaw.toFixed(3) + ' deg';
+  document.getElementById('body-rate').textContent = sim.bodyRate.toFixed(4) + ' deg/s';
+  document.getElementById('orbit-alt').textContent = sim.orbitAlt.toFixed(1) + ' km';
+
+  // Power
+  document.getElementById('pwr-mode').textContent = sim.eclipse ? 'ECLIPSE' : 'NOMINAL';
+  document.getElementById('pwr-mode').className = 'value ' + (sim.eclipse ? 'warn' : 'info');
+  document.getElementById('sa-power').textContent = sim.solarPower.toFixed(0) + ' W';
+  document.getElementById('sa-temp').textContent = (sim.eclipse ? -80 + 5*Math.sin(sim.time*0.002) : 65 + 10*Math.sin(sim.time*0.003)).toFixed(1) + ' C';
+  document.getElementById('sa-deg').textContent = (2.1 + sim.time * 0.00001).toFixed(2) + '%';
+  document.getElementById('sun-angle').textContent = sim.sunAngle.toFixed(1) + ' deg';
+  const b1c = sim.bat1Soc > 50 ? '#4caf50' : sim.bat1Soc > 25 ? '#ff9800' : '#f44336';
+  const b2c = sim.bat2Soc > 50 ? '#4caf50' : sim.bat2Soc > 25 ? '#ff9800' : '#f44336';
+  document.getElementById('bat1-bar').style.width = sim.bat1Soc + '%'; document.getElementById('bat1-bar').style.background = b1c;
+  document.getElementById('bat2-bar').style.width = sim.bat2Soc + '%'; document.getElementById('bat2-bar').style.background = b2c;
+  document.getElementById('bat1-v').textContent = (sim.busVoltage + 0.2).toFixed(1) + ' V';
+  document.getElementById('bat2-v').textContent = (sim.busVoltage + 0.1).toFixed(1) + ' V';
+  document.getElementById('bus-v').textContent = sim.busVoltage.toFixed(1) + ' V';
+  document.getElementById('bus-v').className = 'value ' + (sim.busVoltage > 26 ? 'good' : 'warn');
+  document.getElementById('total-load').textContent = sim.totalLoad + ' W';
+  const margin = sim.solarPower - sim.totalLoad + (sim.eclipse ? (sim.bat1Soc+sim.bat2Soc)*5 : 0);
+  document.getElementById('pwr-margin').textContent = (sim.eclipse ? '-' : '+') + Math.abs(margin).toFixed(0) + ' W';
+  document.getElementById('pwr-margin').className = 'value ' + (margin > 200 ? 'good' : margin > 0 ? 'warn' : 'crit');
+  document.getElementById('eclipse-status').textContent = sim.eclipse ? 'YES' : 'NO';
+  document.getElementById('eclipse-status').className = 'value ' + (sim.eclipse ? 'warn' : 'good');
+
+  // Thermal
+  document.getElementById('tcs-mode').textContent = sim.cryoOn ? 'ACTIVE+CRYO' : 'ACTIVE';
+  document.getElementById('t-fc').textContent = sim.tFC.toFixed(1) + ' C';
+  document.getElementById('t-pc').textContent = sim.tPC.toFixed(1) + ' C';
+  document.getElementById('t-fpa').textContent = sim.fpaTemp.toFixed(1) + ' K';
+  document.getElementById('t-fpa').className = 'value ' + (sim.fpaTemp <= 80 ? 'good' : sim.fpaTemp < 150 ? 'warn' : '');
+  document.getElementById('cryo-status').textContent = sim.cryoOn ? (sim.fpaTemp <= 80 ? 'NOMINAL 77K' : 'COOLING DOWN') : 'OFF';
+  document.getElementById('cryo-status').className = 'value ' + (sim.cryoOn && sim.fpaTemp <= 80 ? 'good' : sim.cryoOn ? 'warn' : '');
+  document.getElementById('t-bat').textContent = sim.tBat.toFixed(1) + ' C';
+  document.getElementById('t-prop').textContent = (18 + Math.sin(sim.time*0.001)).toFixed(1) + ' C';
+  document.getElementById('t-rad').textContent = sim.tRad.toFixed(1) + ' C';
+  document.getElementById('t-struct').textContent = sim.tStruct.toFixed(1) + ' C';
+  document.getElementById('htr-pwr').textContent = sim.heaterPower + ' W';
+
+  // Propulsion
+  document.getElementById('eng-status').innerHTML = dotHTML('green');
+  document.getElementById('deltav').textContent = sim.deltaV.toFixed(1) + ' m/s';
+  document.getElementById('prop-mass').textContent = sim.propMass.toFixed(1) + ' kg';
+  document.getElementById('tank-press').textContent = sim.tankPress.toFixed(0) + ' psi';
+  document.getElementById('fuel-temp').textContent = (18 + Math.sin(sim.time*0.001)).toFixed(1) + ' C';
+  document.getElementById('prop-bar').style.width = (sim.propMass/100*100) + '%';
+  document.getElementById('rcs-fuel').textContent = (sim.rcsFuel - sim.time*0.0001).toFixed(1) + '%';
+
+  // Payload
+  document.getElementById('pl-state').textContent = plStates[sim.payloadState];
+  document.getElementById('pl-state').className = 'value ' + (sim.payloadState === 3 ? 'good' : sim.payloadState >= 1 ? 'info' : '');
+  document.getElementById('pl-imgmode').textContent = sim.payloadState >= 3 ? 'PUSHBROOM' : '--';
+  document.getElementById('pl-band').textContent = sim.payloadState >= 3 ? 'MWIR 3-5 um' : '--';
+  document.getElementById('pl-fpa').textContent = sim.payloadState >= 2 ? '2048x2048 MCT' : '--';
+  document.getElementById('pl-fpatemp').textContent = sim.payloadState >= 1 ? sim.fpaTemp.toFixed(1) + ' K' : '--';
+  document.getElementById('pl-cooler').textContent = sim.cryoOn ? (sim.fpaTemp <= 80 ? 'NOMINAL' : 'COOLING') : 'OFF';
+  document.getElementById('pl-cooler').className = 'value ' + (sim.cryoOn && sim.fpaTemp <= 80 ? 'good' : sim.cryoOn ? 'warn' : '');
+  document.getElementById('pl-inttime').textContent = sim.payloadState >= 3 ? sim.intTime.toFixed(1) + ' ms' : '--';
+  document.getElementById('pl-fps').textContent = sim.payloadState >= 3 ? sim.frameRate + ' Hz' : '--';
+  document.getElementById('pl-gaz').textContent = sim.gimbalAz.toFixed(2) + ' deg';
+  document.getElementById('pl-gel').textContent = sim.gimbalEl.toFixed(2) + ' deg';
+  document.getElementById('pl-los').textContent = sim.payloadState >= 3 ? sim.losStability.toFixed(2) + ' urad' : '--';
+  document.getElementById('pl-track').textContent = sim.gncMode === 3 ? 'LOCKED' : 'NO TRACK';
+  document.getElementById('pl-track').className = 'value ' + (sim.gncMode === 3 ? 'good' : '');
+  document.getElementById('pl-images').textContent = sim.imagesTaken;
+  document.getElementById('pl-data').textContent = sim.dataVolume.toFixed(2) + ' GB';
+  document.getElementById('pl-snr').textContent = sim.payloadState >= 3 ? sim.snr.toFixed(1) + ' dB' : '--';
+
+  // Comms
+  document.getElementById('comm-mode').textContent = sim.downlinking ? (sim.dlBand===2?'Ka-BAND DL':'X-BAND DL') : sim.groundContact ? 'NOMINAL' : 'NO CONTACT';
+  document.getElementById('comm-mode').className = 'value ' + (sim.downlinking ? 'good' : sim.groundContact ? 'info' : 'warn');
+  document.getElementById('gnd-contact').textContent = sim.groundContact ? 'IN VIEW' : 'NO CONTACT';
+  document.getElementById('gnd-contact').className = 'value ' + (sim.groundContact ? 'good' : 'warn');
+  document.getElementById('next-aos').textContent = sim.groundContact ? 'NOW' : formatMET(sim.nextAos);
+  document.getElementById('pass-dur').textContent = sim.groundContact ? formatMET(sim.passDuration) + ' rem' : '--';
+
+  // S-band
+  document.getElementById('sband-status').innerHTML = dotHTML(sim.sBandOn ? 'green' : 'yellow');
+  document.getElementById('s-ul').textContent = sim.groundContact ? 'LOCKED' : 'NO LOCK';
+  document.getElementById('s-ul').className = 'value ' + (sim.groundContact ? 'good' : 'warn');
+  document.getElementById('s-dl').textContent = sim.sBandOn ? 'ACTIVE' : 'OFF';
+  document.getElementById('s-dl').className = 'value ' + (sim.sBandOn ? 'good' : '');
+  document.getElementById('s-cmd-cnt').textContent = sim.sCmdCount;
+  document.getElementById('s-rssi').textContent = sim.groundContact ? sim.sRssi.toFixed(1) + ' dBm' : '--';
+  document.getElementById('s-rssi').className = 'value ' + (sim.sRssi > -95 ? 'good' : sim.sRssi > -105 ? 'warn' : 'crit');
+  document.getElementById('s-ebno').textContent = sim.groundContact ? sim.sEbNo.toFixed(1) + ' dB' : '--';
+  document.getElementById('s-ebno').className = 'value ' + (sim.sEbNo > 8 ? 'good' : sim.sEbNo > 5 ? 'warn' : 'crit');
+
+  // X-band
+  document.getElementById('xband-status').innerHTML = dotHTML(sim.xBandOn ? 'green' : 'yellow');
+  document.getElementById('x-rf-pwr').textContent = sim.xBandOn ? sim.xRfPower + ' W' : 'OFF';
+  document.getElementById('x-eirp').textContent = sim.xBandOn && sim.groundContact ? sim.xEirp.toFixed(1) + ' dBW' : '--';
+  document.getElementById('x-ebno').textContent = sim.xBandOn && sim.groundContact ? sim.xEbNo.toFixed(1) + ' dB' : '--';
+  document.getElementById('x-ebno').className = 'value ' + (sim.xEbNo > 8 ? 'good' : sim.xEbNo > 5 ? 'warn' : 'crit');
+  document.getElementById('x-margin').textContent = sim.xBandOn && sim.groundContact ? sim.xMargin.toFixed(1) + ' dB' : '--';
+  document.getElementById('x-margin').className = 'value ' + (sim.xMargin > 3 ? 'good' : sim.xMargin > 1 ? 'warn' : 'crit');
+
+  // Ka-band
+  document.getElementById('kaband-status').innerHTML = dotHTML(sim.kaBandOn ? 'green' : 'yellow');
+  document.getElementById('ka-rf-pwr').textContent = sim.kaBandOn ? sim.kaRfPower + ' W' : 'OFF';
+  document.getElementById('ka-margin').textContent = sim.kaBandOn && sim.groundContact ? sim.kaMargin.toFixed(1) + ' dB' : '--';
+  document.getElementById('ka-margin').className = 'value ' + (sim.kaMargin > 3 ? 'good' : sim.kaMargin > 1 ? 'warn' : 'crit');
+  document.getElementById('ka-rain').textContent = sim.kaBandOn && sim.groundContact ? sim.kaRainFade.toFixed(1) + ' dB' : '--';
+  document.getElementById('ka-rain').className = 'value ' + (sim.kaRainFade < 1 ? 'good' : sim.kaRainFade < 2.5 ? 'warn' : 'crit');
+
+  // Antennas
+  document.getElementById('s-ant1-status').innerHTML = dotHTML('green');
+  document.getElementById('s-ant2-status').innerHTML = dotHTML('green');
+  document.getElementById('x-hga-status').innerHTML = dotHTML(sim.xBandOn ? 'green' : 'yellow');
+  document.getElementById('hga-point').textContent = sim.hgaTracking ? 'TRACKING' : 'IDLE';
+  document.getElementById('hga-point').className = 'value ' + (sim.hgaTracking ? 'good' : '');
+  document.getElementById('hga-azel').textContent = sim.hgaTracking ? sim.hgaAz.toFixed(1) + ' / ' + sim.hgaEl.toFixed(1) : '--';
+  document.getElementById('ka-ant-status').innerHTML = dotHTML(sim.kaBandOn ? 'green' : 'yellow');
+  document.getElementById('ka-azel').textContent = sim.kaBandOn && sim.hgaTracking ? sim.kaAntAz.toFixed(1) + ' / ' + sim.kaAntEl.toFixed(1) : '--';
+
+  // Data handling
+  document.getElementById('data-stored').textContent = sim.dataStored.toFixed(2) + ' GB';
+  document.getElementById('ssr-bar').style.width = Math.min(100, sim.ssrPercent) + '%';
+  document.getElementById('ssr-bar').style.background = sim.ssrPercent > 80 ? '#f44336' : sim.ssrPercent > 50 ? '#ff9800' : '#4caf50';
+  document.getElementById('rec-rate').textContent = sim.recRate > 0 ? sim.recRate + ' Mbps' : '--';
+  document.getElementById('pb-rate').textContent = sim.pbRate > 0 ? sim.pbRate + ' Mbps' : '--';
+  document.getElementById('ccsds-frames').textContent = sim.ccsdsFrames.toLocaleString();
+  document.getElementById('frame-errs').textContent = sim.frameErrors;
+  document.getElementById('frame-errs').className = 'value ' + (sim.frameErrors === 0 ? 'good' : sim.frameErrors < 5 ? 'warn' : 'crit');
+  document.getElementById('dl-status').textContent = sim.downlinking ? 'ACTIVE' : 'IDLE';
+  document.getElementById('dl-status').className = 'value ' + (sim.downlinking ? 'good' : '');
+  document.getElementById('dl-band').textContent = sim.downlinking ? (sim.dlBand===2?'Ka-BAND':'X-BAND') : '--';
+  document.getElementById('dl-prog-bar').style.width = sim.dlProgress + '%';
+  document.getElementById('comm-pwr').textContent = sim.commPower + ' W';
+}
+
+// ===================== CONTROLS =====================
+document.getElementById('btn-pause').addEventListener('click', () => { sim.paused = !sim.paused; document.getElementById('btn-pause').textContent = sim.paused ? 'RESUME' : 'PAUSE'; });
+document.getElementById('btn-1x').addEventListener('click', () => setSpeed(1));
+document.getElementById('btn-10x').addEventListener('click', () => setSpeed(10));
+document.getElementById('btn-50x').addEventListener('click', () => setSpeed(50));
+
+function setSpeed(s) {
+  sim.speed = s;
+  ['btn-1x','btn-10x','btn-50x'].forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById('btn-' + s + 'x').classList.add('active');
+}
+
+document.getElementById('btn-slew').addEventListener('click', () => {
+  if (sim.vehicleMode < 2) { addLog('VMM', 'Cannot slew - vehicle not NOMINAL'); return; }
+  if (sim.slewTarget) return;
+  sim.slewTarget = true; sim.slewProgress = 0; sim.gncMode = 3;
+  sim.vehicleMode = 4;
+  addLog('GNC', 'Initiating slew to target coordinates');
+  addLog('GNC', 'Target: LAT 34.05 LON -118.25 (Los Angeles)');
+  addLog('VMM', 'Vehicle mode -> MANEUVER');
+
+  // Power up payload
+  if (sim.payloadState === 0) {
+    sim.payloadState = 1; sim._plInitStart = sim.time;
+    addLog('PLD', 'Payload power ON, initializing...');
+    addLog('EPS', 'Payload bus energized +400W');
+  }
+});
+
+document.getElementById('btn-collect').addEventListener('click', () => {
+  if (sim.payloadState < 2) { addLog('PLD', 'Payload not ready - wait for STANDBY'); return; }
+  if (sim.fpaTemp > 80) { addLog('PLD', 'FPA not at operating temp (' + sim.fpaTemp.toFixed(0) + 'K > 80K)'); return; }
+  if (sim.gncMode < 3) { addLog('PLD', 'No target track - slew first'); return; }
+  sim.payloadState = 3;
+  addLog('PLD', 'IMAGING mode activated');
+  addLog('PLD', 'MWIR band selected, pushbroom scan');
+  addLog('PLD', 'Integration time 2.5ms, 30 Hz frame rate');
+  addLog('EPS', 'Payload imaging load +600W');
+});
+
+document.getElementById('btn-downlink').addEventListener('click', () => {
+  if (sim.dataStored < 0.01) { addLog('COM', 'No data to downlink'); return; }
+  if (!sim.groundContact) { addLog('COM', 'No ground contact - wait for next pass'); return; }
+  if (sim.downlinking) { addLog('COM', 'Downlink already in progress'); return; }
+  sim.xBandOn = true; sim.dlBand = 1; sim.downlinking = true;
+  sim.dlStartData = sim.dataStored; sim.dlProgress = 0;
+  addLog('COM', 'X-band transmitter ON, RF power 20W');
+  addLog('COM', 'X-band downlink initiated, OQPSK 274 Mbps');
+  addLog('COM', 'CCSDS framing active, AES-256 encryption enabled');
+  addLog('EPS', 'Comm load +115W (X-band XMTR + DL)');
+});
+
+document.getElementById('btn-ka-downlink').addEventListener('click', () => {
+  if (sim.dataStored < 0.01) { addLog('COM', 'No data to downlink'); return; }
+  if (!sim.groundContact) { addLog('COM', 'No ground contact - wait for next pass'); return; }
+  if (sim.downlinking) { addLog('COM', 'Downlink already in progress'); return; }
+  sim.kaBandOn = true; sim.dlBand = 2; sim.downlinking = true;
+  sim.dlStartData = sim.dataStored; sim.dlProgress = 0;
+  addLog('COM', 'Ka-band transmitter ON, RF power 10W');
+  addLog('COM', 'Ka-band high-rate downlink 800 Mbps');
+  addLog('COM', 'Ka steerable antenna tracking ground station');
+  addLog('EPS', 'Comm load +95W (Ka-band XMTR + DL)');
+});
+
+document.getElementById('btn-eclipse').addEventListener('click', () => {
+  sim.eclipse = !sim.eclipse;
+  if (sim.eclipse) {
+    addLog('EPS', 'Entering eclipse - switching to battery power');
+    addLog('TCS', 'Eclipse thermal transient - heaters activated');
+  } else {
+    addLog('EPS', 'Eclipse exit - solar arrays generating');
+    addLog('TCS', 'Sun illumination restored');
+  }
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  Object.assign(sim, {
+    time:0,vehicleMode:0,faults:0,gncMode:0,roll:0,pitch:0,yaw:0,bodyRate:0.5,
+    slewProgress:0,slewTarget:false,starsTracked:0,gyroDrift:0.001,rwMomentum:5.2,orbitAlt:705,
+    eclipse:false,solarPower:2800,bat1Soc:95,bat2Soc:93,busVoltage:28.0,totalLoad:850,sunAngle:12,
+    tFC:22.1,tPC:24.3,tFPA:290,tBat:19.4,tRad:-42.5,tStruct:15.8,cryoOn:false,heaterPower:12,
+    deltaV:312.4,propMass:84.2,tankPress:285,rcsFuel:96,
+    payloadState:0,imgMode:0,gimbalAz:0,gimbalEl:0,losStability:0,
+    imagesTaken:0,dataVolume:0,snr:0,fpaTemp:290,coolerOn:false,intTime:0,frameRate:0,
+    dataStored:0,ssrPercent:0,downlinking:false,dlBand:0,groundContact:true,
+    contactTimer:0,nextAos:0,passDuration:0,
+    sBandOn:true,xBandOn:false,kaBandOn:false,
+    sRssi:-85,sEbNo:12.5,sCmdCount:0,
+    xRfPower:20,xEirp:48.5,xEbNo:10.2,xMargin:3.1,
+    kaRfPower:10,kaMargin:2.4,kaRainFade:0,
+    hgaAz:0,hgaEl:0,hgaTracking:false,kaAntAz:0,kaAntEl:0,
+    ccsdsFrames:0,frameErrors:0,dlProgress:0,dlStartData:0,
+    commPower:25,recRate:0,pbRate:0,logs:[]
+  });
+  delete sim._plInitStart;
+  addLog('SYS', 'Simulation reset');
+});
+
+// ===================== MAIN LOOP =====================
+let lastTime = performance.now();
+function loop(now) {
+  const rawDt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (!sim.paused) {
+    const dt = Math.min(rawDt, 0.1) * sim.speed;
+    updateSim(dt);
+  }
+  drawStars();
+  drawSpacecraft(now);
+  updateUI();
+  requestAnimationFrame(loop);
+}
+addLog('SYS', 'MBSE Space Vehicle Simulation initialized');
+addLog('VMM', 'Vehicle mode -> SAFE, performing startup checks');
+addLog('EPS', 'Power system nominal, solar arrays deployed');
+addLog('GNC', 'IMU powered, gyros spinning up');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
